@@ -1,0 +1,6 @@
+# requirements.txt - optional extras
+dnspython  #* ถ้าต้องการ DNS queries ขั้นสูง (CNAME, TTL, records)
+shodan     #* ถ้าจะใช้ Shodan API (ต้องมี API key)
+paramiko   #* รันคำสั่ง/สคริปต์บน VPS ผ่าน SSH (remote-run helper)
+requests   #* ถ้าจะเรียก REST API ภายนอก (เช่น Censys, Shodan)
+
