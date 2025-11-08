@@ -14,7 +14,7 @@ def _extract_hostname(target: str) -> str:
 
 def resolve_host(hostname: str, family: int = socket.AF_UNSPEC) -> List[str]:
     """
-    Blocking resolve of hostname -> list of IPs (A/AAAA).
+    การบล็อคการแก้ไขชื่อโฮสต์ -> รายการ IP (A/AAAA)
     """
     out = []
     try:

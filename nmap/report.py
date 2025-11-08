@@ -3,10 +3,10 @@ from typing import Dict, Any, List, Optional
 
 def make_scan_report(target: str, scan_type: str, ports: Dict[int, Any], banners: Optional[Dict[int, str]] = None, resolved_ips: Optional[List[str]] = None) -> Dict[str, Any]:
     """
-    Build a JSON-serializable report.
-    ports can be:
-      - Dict[int, str]  -> simple mapping port->status
-      - Dict[int, Dict] -> detailed mapping port->{"status":..., ...}
+      สร้างรายงานแบบ JSON-serializable
+      พอร์ตสามารถเป็นดังนี้:
+      - Dict[int, str] -> การแมปพอร์ตแบบง่าย -> สถานะ
+      - Dict[int, Dict] -> การแมปพอร์ตแบบละเอียด -> {"status":..., ...}
     """
     report = {
         "target": target,
@@ -21,7 +21,7 @@ def make_scan_report(target: str, scan_type: str, ports: Dict[int, Any], banners
         val = ports[port]
         if isinstance(val, dict):
             item = {"port": port, "status": val.get("status", "unknown")}
-            # include peer info if present
+            # รวมข้อมูลเพื่อนถ้ามี
             if "peer" in val and val["peer"]:
                 item["peer"] = val["peer"]
         else:

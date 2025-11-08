@@ -5,11 +5,11 @@ from typing import List, Dict, Tuple, Optional
 # ---------- blocking helpers ----------
 def _scan_port_blocking(host: str, port: int, timeout: float = 1.0) -> Tuple[int, str, Optional[str]]:
     """
-    Blocking scan helper that supports both IPv4 and IPv6 by iterating addresses
-    returned from getaddrinfo().
+      ตัวช่วยสแกนบล็อกที่รองรับทั้ง IPv4 และ IPv6 โดยการวนซ้ำที่อยู่
+      ส่งคืนจาก getaddrinfo()
 
-    Returns (port, status, peer_ip_or_None)
-    status in: "open", "closed", "filtered", "error"
+      ส่งคืน (พอร์ต, สถานะ, peer_ip_or_None)
+      สถานะใน: "เปิด", "ปิด", "กรองแล้ว", "ข้อผิดพลาด"
     """
     try:
         try:
@@ -74,7 +74,7 @@ def _scan_port_blocking(host: str, port: int, timeout: float = 1.0) -> Tuple[int
 
 def tcp_connect_scan(host: str, ports: List[int], timeout: float = 1.0) -> Dict[int, str]:
     """
-    Simple blocking connect scan: returns map port->status (string).
+    การสแกนการเชื่อมต่อแบบบล็อคง่ายๆ: ส่งคืนพอร์ตแผนที่->สถานะ (สตริง)
     """
     results: Dict[int, str] = {}
     for port in ports:
@@ -85,7 +85,7 @@ def tcp_connect_scan(host: str, ports: List[int], timeout: float = 1.0) -> Dict[
 
 def tcp_connect_scan_detailed(host: str, ports: List[int], timeout: float = 1.0) -> Dict[int, Dict]:
     """
-    Detailed blocking scan: returns map port->{"status":..., "peer": ip or None}
+    การสแกนการบล็อคโดยละเอียด: ส่งคืนพอร์ตแผนที่->{"สถานะ":..., "เพียร์": ip หรือไม่มี}
     """
     results: Dict[int, Dict] = {}
     for port in ports:
@@ -97,8 +97,8 @@ def tcp_connect_scan_detailed(host: str, ports: List[int], timeout: float = 1.0)
 # ---------- async scanner ----------
 async def _scan_port_worker(host: str, port: int, timeout: float, sem: asyncio.Semaphore) -> Tuple[int, Dict]:
     """
-    Async wrapper that runs blocking _scan_port_blocking in executor.
-    Returns (port, {"status":..., "peer":...})
+    wrapper แบบอะซิงโครนัสที่บล็อก _scan_port_blocking ใน executor
+    คืนค่า (พอร์ต, {"status":..., "peer":...})
     """
     async with sem:
         loop = asyncio.get_event_loop()
@@ -108,7 +108,7 @@ async def _scan_port_worker(host: str, port: int, timeout: float, sem: asyncio.S
 
 async def async_tcp_scan(host: str, ports: List[int], timeout: float = 1.0, concurrency: int = 200) -> Dict[int, str]:
     """
-    Async scan but returns map port->status (string) to match simpler API.
+    สแกนแบบอะซิงค์แต่ส่งคืนพอร์ตแผนที่->สถานะ (สตริง) เพื่อให้ตรงกับ API ที่ง่ายกว่า
     """
     sem = asyncio.Semaphore(concurrency)
     tasks = [asyncio.create_task(_scan_port_worker(host, p, timeout, sem)) for p in ports]
@@ -121,7 +121,7 @@ async def async_tcp_scan(host: str, ports: List[int], timeout: float = 1.0, conc
 
 async def async_tcp_scan_detailed(host: str, ports: List[int], timeout: float = 1.0, concurrency: int = 200) -> Dict[int, Dict]:
     """
-    Async scan detailed: returns map port->{"status":..., "peer":...}
+    การสแกนแบบอะซิงค์โดยละเอียด: ส่งคืนพอร์ตแผนที่->{"สถานะ":..., "เพียร์":...}
     """
     sem = asyncio.Semaphore(concurrency)
     tasks = [asyncio.create_task(_scan_port_worker(host, p, timeout, sem)) for p in ports]

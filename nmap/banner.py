@@ -2,7 +2,7 @@ import socket
 import ssl
 from typing import Optional, Dict, Any
 
-# Try to import cryptography for nicer cert parsing, but it's optional
+# ลองนำเข้าการเข้ารหัสเพื่อการแยกวิเคราะห์ใบรับรองที่ดีขึ้น แต่เป็นทางเลือก
 try:
     from cryptography import x509
     from cryptography.hazmat.backends import default_backend
@@ -12,7 +12,7 @@ except Exception:
 
 def _recv_all(sock: socket.socket, bufsize: int = 4096, timeout: float = 2.0) -> bytes:
     """
-    Read up to bufsize bytes once. Avoid long loops to prevent hanging.
+    อ่านข้อมูลได้สูงสุด 1 ไบต์ต่อครั้ง หลีกเลี่ยงการวนซ้ำยาวๆ เพื่อป้องกันการค้าง
     """
     try:
         sock.settimeout(timeout)
@@ -22,8 +22,8 @@ def _recv_all(sock: socket.socket, bufsize: int = 4096, timeout: float = 2.0) ->
 
 def _parse_cert_der(der_bytes: bytes) -> Dict[str, Any]:
     """
-    If cryptography is available, parse DER bytes to dictionary of useful fields.
-    Otherwise return minimal info (PEM string).
+    หากมีการเข้ารหัส ให้แยกไบต์ DER ไปยังพจนานุกรมของฟิลด์ที่มีประโยชน์
+    มิฉะนั้น ให้ส่งคืนข้อมูลขั้นต่ำ (สตริง PEM)
     """
     out: Dict[str, Any] = {}
     if not der_bytes:
@@ -61,10 +61,10 @@ def _parse_cert_der(der_bytes: bytes) -> Dict[str, Any]:
 
 def banner_grab(host: str, port: int, timeout: float = 2.0) -> str:
     """
-    Try to read a banner:
-      - For common TLS ports (443, 8443) perform TLS handshake, fetch cert, probe HTTP over TLS.
-      - For other ports, attempt a simple HEAD request for HTTP-like services.
-    Returns a string (certificate summary + HTTP headers) or empty string.
+      ลองอ่านแบนเนอร์:
+      - สำหรับพอร์ต TLS ทั่วไป (443, 8443) ให้ดำเนินการ TLS handshake, ดึงใบรับรอง, ตรวจสอบ HTTP ผ่าน TLS
+      - สำหรับพอร์ตอื่นๆ ให้ลองส่งคำขอ HEAD แบบง่ายสำหรับบริการที่คล้ายกับ HTTP
+      ส่งคืนสตริง (สรุปใบรับรอง + ส่วนหัว HTTP) หรือสตริงว่าง
     """
     tls_ports = {443, 8443}
     http_probe = b"HEAD / HTTP/1.0\r\nHost: %b\r\n\r\n"
@@ -74,7 +74,7 @@ def banner_grab(host: str, port: int, timeout: float = 2.0) -> str:
             raw = socket.create_connection((host, port), timeout=timeout)
             try:
                 context = ssl.create_default_context()
-                # do not verify to allow grabbing certs even if untrusted
+                # อย่าตรวจสอบเพื่ออนุญาตให้คว้าใบรับรองแม้ว่าจะไม่น่าเชื่อถือก็ตาม
                 context.check_hostname = False
                 context.verify_mode = ssl.CERT_NONE
                 ssock = context.wrap_socket(raw, server_hostname=host)
@@ -85,7 +85,7 @@ def banner_grab(host: str, port: int, timeout: float = 2.0) -> str:
                 except Exception:
                     cert_info = {}
 
-                # Try HTTP probe over TLS
+                # ลองใช้ HTTP probe ผ่าน TLS
                 try:
                     probe = http_probe % host.encode()
                     ssock.sendall(probe)

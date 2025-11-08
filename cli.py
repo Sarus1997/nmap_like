@@ -7,7 +7,7 @@ from nmap.scanner import tcp_connect_scan, async_tcp_scan, tcp_connect_scan_deta
 from nmap.banner import banner_grab
 from nmap.report import make_scan_report
 
-# Try to import colorama for robust Windows coloring; fall back to raw ANSI if not present
+# ไลบรารี Colorama เพื่อการพิมพ์สีในคอนโซล (ถ้ามี)
 try:
     from colorama import init as _colorama_init, Fore, Style
     _colorama_init(autoreset=True)
@@ -15,7 +15,7 @@ try:
 except Exception:
     _HAS_COLORAMA = False
 
-# ANSI green / reset fallback
+# ANSI สีเขียว / รีเซ็ตแบบย้อนกลับ
 _GREEN = "\x1b[32m"
 _RESET = "\x1b[0m"
 
@@ -93,15 +93,15 @@ def main():
         final_reports.append(report)
 
         out = json.dumps(report, indent=2)
-        # Always print green: prefer colorama when available
+        # พิมพ์สีเขียวเสมอ: เลือกแบบ Colorama ถ้ามี
         if _HAS_COLORAMA:
             print(Fore.GREEN + out + Style.RESET_ALL)
         else:
             print(_GREEN + out + _RESET)
 
-    # Optionally save to file:
-    # with open("scan_results.json", "w") as f:
-    #     json.dump(final_reports, f, indent=2)
+      # บันทึกลงไฟล์ (ไม่บังคับ):
+      # ใช้ open("scan_results.json", "w") เป็น f:
+      # json.dump(final_reports, f, indent=2)
 
 if __name__ == "__main__":
     main()

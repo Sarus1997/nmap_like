@@ -4,8 +4,8 @@ from .ping import ping_host
 
 def discover_hosts_ping(network_hosts: List[str], workers: int = 100) -> List[str]:
     """
-    Discover live hosts by pinging a list of addresses (sync, multi-thread).
-    Returns list of hosts that replied.
+    ค้นหาโฮสต์สดโดยการปิงรายการที่อยู่ (ซิงค์, มัลติเธรด)
+    แสดงรายการโฮสต์ที่ตอบกลับ
     """
     live = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
