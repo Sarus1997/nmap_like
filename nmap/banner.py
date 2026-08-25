@@ -4,8 +4,8 @@ from typing import Optional, Dict, Any
 
 # ลองนำเข้าการเข้ารหัสเพื่อการแยกวิเคราะห์ใบรับรองที่ดีขึ้น แต่เป็นทางเลือก
 try:
-    from cryptography import x509
-    from cryptography.hazmat.backends import default_backend
+    from cryptography import x509 # type: ignore
+    from cryptography.hazmat.backends import default_backend # type: ignore
     _HAS_CRYPTO = True
 except Exception:
     _HAS_CRYPTO = False

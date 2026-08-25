@@ -6,11 +6,11 @@ from typing import List, Dict, Tuple, Optional
 # ---------- blocking helpers ----------
 def _scan_port_blocking(host: str, port: int, timeout: float = 1.0) -> Tuple[int, str, Optional[str]]:
     """
-      ตัวช่วยสแกนบล็อกที่รองรับทั้ง IPv4 และ IPv6 โดยการวนซ้ำที่อยู่
-      ส่งคืนจาก getaddrinfo()
+    ตัวช่วยสแกนบล็อกที่รองรับทั้ง IPv4 และ IPv6 โดยการวนซ้ำที่อยู่
+    ส่งคืนจาก getaddrinfo()
 
-      ส่งคืน (พอร์ต, สถานะ, peer_ip_or_None)
-      สถานะใน: "open", "closed", "filtered", "error"
+    ส่งคืน (พอร์ต, สถานะ, peer_ip_or_None)
+    สถานะใน: "open", "closed", "filtered", "error"
     """
     try:
         try:
@@ -73,28 +73,6 @@ def _scan_port_blocking(host: str, port: int, timeout: float = 1.0) -> Tuple[int
         return port, "error", None
 
 
-def tcp_connect_scan(host: str, ports: List[int], timeout: float = 1.0) -> Dict[int, str]:
-    """
-    การสแกนการเชื่อมต่อแบบบล็อคง่ายๆ: ส่งคืนพอร์ตแผนที่->สถานะ (สตริง)
-    """
-    results: Dict[int, str] = {}
-    for port in ports:
-        _, status, _ = _scan_port_blocking(host, port, timeout)
-        results[port] = status
-    return results
-
-
-def tcp_connect_scan_detailed(host: str, ports: List[int], timeout: float = 1.0) -> Dict[int, Dict]:
-    """
-    การสแกนการบล็อคโดยละเอียด: ส่งคืนพอร์ตแผนที่->{"status":..., "peer": ip หรือไม่มี}
-    """
-    results: Dict[int, Dict] = {}
-    for port in ports:
-        _, status, peer = _scan_port_blocking(host, port, timeout)
-        results[port] = {"status": status, "peer": peer}
-    return results
-
-
 # ---------- async scanner ----------
 async def _scan_port_worker(host: str, port: int, timeout: float, sem: asyncio.Semaphore) -> Tuple[int, Dict]:
     """
@@ -131,3 +109,18 @@ async def async_tcp_scan_detailed(host: str, ports: List[int], timeout: float = 
         port, info = await coro
         results[port] = info
     return results
+
+
+# ---------- synchronous wrappers ----------
+def tcp_connect_scan(host: str, ports: List[int], timeout: float = 1.0, concurrency: int = 100) -> Dict[int, str]:
+    """
+    สแกนแบบ Synchronous wrapper ที่รัน Concurrent Async ให้อัตโนมัติ
+    """
+    return asyncio.run(async_tcp_scan(host, ports, timeout=timeout, concurrency=concurrency))
+
+
+def tcp_connect_scan_detailed(host: str, ports: List[int], timeout: float = 1.0, concurrency: int = 100) -> Dict[int, Dict]:
+    """
+    สแกนแบบละเอียด พร้อมรองรับ concurrency ให้อัตโนมัติ
+    """
+    return asyncio.run(async_tcp_scan_detailed(host, ports, timeout=timeout, concurrency=concurrency))

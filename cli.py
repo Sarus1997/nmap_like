@@ -14,7 +14,7 @@ from nmap.geoip import locate_target
 
 # ไลบรารี Colorama เพื่อการพิมพ์สีในคอนโซล (ถ้ามี)
 try:
-    from colorama import init as _colorama_init, Fore, Style
+    from colorama import init as _colorama_init, Fore, Style  # type: ignore
     _colorama_init(autoreset=True)
     _HAS_COLORAMA = True
 except Exception:
@@ -129,12 +129,13 @@ def cmd_scan(args):
         sys.exit(1)
 
     final_reports = []
+    loop = get_or_create_loop()
+
     for t in targets:
         print(f"[+] Processing {t} ...")
         resolved = None
         if args.resolve or args.resolve_async:
             if args.resolve_async:
-                loop = get_or_create_loop()
                 resolved_map = loop.run_until_complete(resolve_hosts_async([t], concurrency=args.concurrency))
                 resolved = resolved_map.get(t, [])
             else:
@@ -148,20 +149,31 @@ def cmd_scan(args):
 
         scan_target = resolved[0] if resolved else t
 
-        if args.use_async:
-            loop = get_or_create_loop()
-            ports_res = loop.run_until_complete(
-                async_tcp_scan_detailed(scan_target, ports, timeout=args.timeout, concurrency=args.concurrency)
-            )
-        else:
-            ports_res = tcp_connect_scan_detailed(scan_target, ports, timeout=args.timeout)
+        # รันการสแกนพอร์ตแบบ Concurrency เสมอเพื่อความเร็ว
+        ports_res = loop.run_until_complete(
+            async_tcp_scan_detailed(scan_target, ports, timeout=args.timeout, concurrency=args.concurrency)
+        )
 
         banners = {}
         if args.banner:
-            for p, info in list(ports_res.items()):
-                st = info["status"] if isinstance(info, dict) else info
-                if st == "open":
-                    banners[p] = banner_grab(scan_target, p, timeout=2.0)
+            # หาพอร์ตที่สถานะ open
+            open_ports = [
+                p for p, info in ports_res.items()
+                if (info["status"] if isinstance(info, dict) else info) == "open"
+            ]
+
+            # ดึง Banner แบบ Asynchronous พร้อมกัน
+            async def grab_all_banners():
+                async def _grab(p):
+                    res = await loop.run_in_executor(None, banner_grab, scan_target, p, 2.0)
+                    return p, res
+
+                tasks = [_grab(p) for p in open_ports]
+                results = await asyncio.gather(*tasks)
+                return dict(results)
+
+            if open_ports:
+                banners = loop.run_until_complete(grab_all_banners())
 
         report = make_scan_report(
             t,
