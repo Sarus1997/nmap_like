@@ -3,6 +3,7 @@ from typing import List, Dict
 from urllib.parse import urlparse
 import asyncio
 
+
 def _extract_hostname(target: str) -> str:
     if "://" in target:
         try:
@@ -11,6 +12,7 @@ def _extract_hostname(target: str) -> str:
         except Exception:
             return target
     return target
+
 
 def resolve_host(hostname: str, family: int = socket.AF_UNSPEC) -> List[str]:
     """
@@ -27,10 +29,12 @@ def resolve_host(hostname: str, family: int = socket.AF_UNSPEC) -> List[str]:
         pass
     return out
 
+
 async def resolve_host_async(hostname: str, family: int = socket.AF_UNSPEC, loop: asyncio.AbstractEventLoop = None) -> List[str]:
     if loop is None:
         loop = asyncio.get_event_loop()
     return await loop.run_in_executor(None, resolve_host, hostname, family)
+
 
 def resolve_hosts_sync(hosts: List[str]) -> Dict[str, List[str]]:
     out = {}
@@ -38,6 +42,7 @@ def resolve_hosts_sync(hosts: List[str]) -> Dict[str, List[str]]:
         hn = _extract_hostname(h)
         out[h] = resolve_host(hn)
     return out
+
 
 async def resolve_hosts_async(hosts: List[str], concurrency: int = 100) -> Dict[str, List[str]]:
     sem = asyncio.Semaphore(concurrency)

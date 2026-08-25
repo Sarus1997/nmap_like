@@ -1,0 +1,536 @@
+nmap_like/cli.py
+import argparse
+import json
+import asyncio
+
+from nmap.resolve import resolve_hosts_sync, resolve_hosts_async
+from nmap.scanner import tcp_connect_scan, async_tcp_scan, tcp_connect_scan_detailed, async_tcp_scan_detailed
+from nmap.banner import banner_grab
+from nmap.report import make_scan_report
+
+# ไลบรารี Colorama เพื่อการพิมพ์สีในคอนโซล (ถ้ามี)
+try:
+    from colorama import init as _colorama_init, Fore, Style
+    _colorama_init(autoreset=True)
+    _HAS_COLORAMA = True
+except Exception:
+    _HAS_COLORAMA = False
+
+# ANSI สีเขียว / รีเซ็ตแบบย้อนกลับ
+_GREEN = "\x1b[32m"
+_RESET = "\x1b[0m"
+
+def parse_ports(pstr: str):
+    out = set()
+    for part in pstr.split(","):
+        part = part.strip()
+        if "-" in part:
+            a, b = part.split("-")
+            out.update(range(int(a), int(b)+1))
+        else:
+            if part:
+                out.add(int(part))
+    return sorted(out)
+
+def main():
+    parser = argparse.ArgumentParser(description="Simple Nmap-like scanner (modular). Use only on targets you are authorized to test.")
+    parser.add_argument("target", help="Target host, IP, URL (or comma-separated list)")
+    parser.add_argument("--ports", help="Ports (e.g. 22,80,443 or 1-1024)", default="22,80,443")
+    parser.add_argument("--async", dest="use_async", action="store_true", help="Use async concurrent scan")
+    parser.add_argument("--timeout", type=float, default=1.0, help="Socket timeout seconds")
+    parser.add_argument("--banner", action="store_true", help="Attempt banner grabbing for open ports")
+    parser.add_argument("--resolve", action="store_true", help="Resolve target hostname(s) to IPs before scanning (sync)")
+    parser.add_argument("--resolve-async", action="store_true", help="Resolve target hostname(s) to IPs using async concurrency")
+    parser.add_argument("--concurrency", type=int, default=200, help="Concurrency for async scans / resolves")
+    args = parser.parse_args()
+
+    targets = [t.strip() for t in args.target.split(",")]
+    ports = parse_ports(args.ports)
+
+    final_reports = []
+    for t in targets:
+        print(f"[+] Processing {t} ...")
+        resolved = None
+        if args.resolve or args.resolve_async:
+            if args.resolve_async:
+                try:
+                    loop = asyncio.get_event_loop()
+                except RuntimeError:
+                    loop = asyncio.new_event_loop()
+                    asyncio.set_event_loop(loop)
+                resolved_map = loop.run_until_complete(resolve_hosts_async([t], concurrency=args.concurrency))
+                resolved = resolved_map.get(t, [])
+            else:
+                resolved_map = resolve_hosts_sync([t])
+                resolved = resolved_map.get(t, [])
+
+            if resolved:
+                print(f"    Resolved {t} -> {resolved}")
+            else:
+                print(f"    Could not resolve {t}")
+
+        scan_target = t
+        if resolved:
+            scan_target = resolved[0]
+
+        if args.use_async:
+            try:
+                loop = asyncio.get_event_loop()
+            except RuntimeError:
+                loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(loop)
+            ports_res = loop.run_until_complete(async_tcp_scan_detailed(scan_target, ports, timeout=args.timeout, concurrency=args.concurrency))
+        else:
+            ports_res = tcp_connect_scan_detailed(scan_target, ports, timeout=args.timeout)
+
+        banners = {}
+        if args.banner:
+            for p, info in list(ports_res.items()):
+                st = info["status"] if isinstance(info, dict) else info
+                if st == "open":
+                    banners[p] = banner_grab(scan_target, p, timeout=2.0)
+
+        report = make_scan_report(t, "async_tcp" if args.use_async else "tcp_connect", ports_res, banners, resolved_ips=resolved)
+        final_reports.append(report)
+
+        out = json.dumps(report, indent=2)
+        # พิมพ์สีเขียวเสมอ: เลือกแบบ Colorama ถ้ามี
+        if _HAS_COLORAMA:
+            print(Fore.GREEN + out + Style.RESET_ALL)
+        else:
+            print(_GREEN + out + _RESET)
+
+      # บันทึกลงไฟล์ (ไม่บังคับ):
+      # ใช้ open("scan_results.json", "w") เป็น f:
+      # json.dump(final_reports, f, indent=2)
+
+if __name__ == "__main__":
+    main()
+
+nmap_like/nmap/__init__.py
+__all__ = [
+    "ping",
+    "resolve",
+    "banner",
+    "scanner",
+    "discover",
+    "report",
+]
+
+from . import ping
+from . import resolve
+from . import banner
+from . import scanner
+from . import discover
+from . import report
+
+__version__ = "0.1.0"
+
+nmap_like/nmap/banner.py
+import socket
+import ssl
+from typing import Optional, Dict, Any
+
+# ลองนำเข้าการเข้ารหัสเพื่อการแยกวิเคราะห์ใบรับรองที่ดีขึ้น แต่เป็นทางเลือก
+try:
+    from cryptography import x509
+    from cryptography.hazmat.backends import default_backend
+    _HAS_CRYPTO = True
+except Exception:
+    _HAS_CRYPTO = False
+
+def _recv_all(sock: socket.socket, bufsize: int = 4096, timeout: float = 2.0) -> bytes:
+    """
+    อ่านข้อมูลได้สูงสุด 1 ไบต์ต่อครั้ง หลีกเลี่ยงการวนซ้ำยาวๆ เพื่อป้องกันการค้าง
+    """
+    try:
+        sock.settimeout(timeout)
+        return sock.recv(bufsize)
+    except Exception:
+        return b""
+
+def _parse_cert_der(der_bytes: bytes) -> Dict[str, Any]:
+    """
+    หากมีการเข้ารหัส ให้แยกไบต์ DER ไปยังพจนานุกรมของฟิลด์ที่มีประโยชน์
+    มิฉะนั้น ให้ส่งคืนข้อมูลขั้นต่ำ (สตริง PEM)
+    """
+    out: Dict[str, Any] = {}
+    if not der_bytes:
+        return out
+    if _HAS_CRYPTO:
+        try:
+            cert = x509.load_der_x509_certificate(der_bytes, default_backend())
+            try:
+                out["subject"] = cert.subject.rfc4514_string()
+            except Exception:
+                pass
+            try:
+                out["issuer"] = cert.issuer.rfc4514_string()
+            except Exception:
+                pass
+            try:
+                out["not_before"] = cert.not_valid_before.isoformat()
+                out["not_after"] = cert.not_valid_after.isoformat()
+            except Exception:
+                pass
+            try:
+                ext = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName)
+                out["san"] = ext.value.get_values_for_type(x509.DNSName)
+            except Exception:
+                pass
+        except Exception:
+            pass
+    else:
+        try:
+            pem = ssl.DER_cert_to_PEM_cert(der_bytes)
+            out["pem"] = pem
+        except Exception:
+            pass
+    return out
+
+def banner_grab(host: str, port: int, timeout: float = 2.0) -> str:
+    """
+      ลองอ่านแบนเนอร์:
+      - สำหรับพอร์ต TLS ทั่วไป (443, 8443) ให้ดำเนินการ TLS handshake, ดึงใบรับรอง, ตรวจสอบ HTTP ผ่าน TLS
+      - สำหรับพอร์ตอื่นๆ ให้ลองส่งคำขอ HEAD แบบง่ายสำหรับบริการที่คล้ายกับ HTTP
+      ส่งคืนสตริง (สรุปใบรับรอง + ส่วนหัว HTTP) หรือสตริงว่าง
+    """
+    tls_ports = {443, 8443}
+    http_probe = b"HEAD / HTTP/1.0\r\nHost: %b\r\n\r\n"
+
+    try:
+        if port in tls_ports:
+            raw = socket.create_connection((host, port), timeout=timeout)
+            try:
+                context = ssl.create_default_context()
+                # อย่าตรวจสอบเพื่ออนุญาตให้คว้าใบรับรองแม้ว่าจะไม่น่าเชื่อถือก็ตาม
+                context.check_hostname = False
+                context.verify_mode = ssl.CERT_NONE
+                ssock = context.wrap_socket(raw, server_hostname=host)
+                cert_info = {}
+                try:
+                    der = ssock.getpeercert(binary_form=True)
+                    cert_info = _parse_cert_der(der)
+                except Exception:
+                    cert_info = {}
+
+                # ลองใช้ HTTP probe ผ่าน TLS
+                try:
+                    probe = http_probe % host.encode()
+                    ssock.sendall(probe)
+                except Exception:
+                    pass
+                data = _recv_all(ssock, bufsize=4096, timeout=timeout)
+                try:
+                    ssock.close()
+                except Exception:
+                    pass
+
+                parts = []
+                if cert_info:
+                    parts.append("CERT: " + str(cert_info))
+                if data:
+                    try:
+                        parts.append(data.decode(errors="ignore"))
+                    except Exception:
+                        pass
+                return "\n".join(parts).strip()
+            except Exception:
+                try:
+                    raw.close()
+                except Exception:
+                    pass
+                return ""
+        else:
+            s = socket.create_connection((host, port), timeout=timeout)
+            try:
+                s.settimeout(timeout)
+                try:
+                    s.sendall(http_probe % host.encode())
+                except Exception:
+                    pass
+                data = _recv_all(s, bufsize=4096, timeout=timeout)
+                try:
+                    s.close()
+                except Exception:
+                    pass
+                if data:
+                    return data.decode(errors="ignore").strip()
+                return ""
+            except Exception:
+                try:
+                    s.close()
+                except Exception:
+                    pass
+                return ""
+    except Exception:
+        return ""
+
+nmap_like/nmap/discover.py
+from typing import List
+import concurrent.futures
+from .ping import ping_host
+
+def discover_hosts_ping(network_hosts: List[str], workers: int = 100) -> List[str]:
+    """
+    ค้นหาโฮสต์สดโดยการปิงรายการที่อยู่ (ซิงค์, มัลติเธรด)
+    แสดงรายการโฮสต์ที่ตอบกลับ
+    """
+    live = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+        futures = {ex.submit(ping_host, h): h for h in network_hosts}
+        for fut in concurrent.futures.as_completed(futures):
+            h = futures[fut]
+            try:
+                if fut.result():
+                    live.append(h)
+            except Exception:
+                pass
+    return live
+
+nmap_like/nmap/ping.py
+import subprocess
+import sys
+
+def ping_host(host: str, count: int = 1, timeout_sec: int = 1) -> bool:
+    """
+      ping โฮสต์โดยใช้คำสั่ง ping ของระบบ (ข้ามแพลตฟอร์ม)
+      คืนค่า True ถ้าโฮสต์ตอบกลับ
+    """
+    if sys.platform.startswith("win"):
+        cmd = ["ping", "-n", str(count), "-w", str(timeout_sec * 1000), host]
+    else:
+        cmd = ["ping", "-c", str(count), "-W", str(timeout_sec), host]
+    try:
+        res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return res.returncode == 0
+    except Exception:
+        return False
+
+nmap_like/nmap/report.py
+from datetime import datetime
+from typing import Dict, Any, List, Optional
+
+def make_scan_report(target: str, scan_type: str, ports: Dict[int, Any], banners: Optional[Dict[int, str]] = None, resolved_ips: Optional[List[str]] = None) -> Dict[str, Any]:
+    """
+      สร้างรายงานแบบ JSON-serializable
+      พอร์ตสามารถเป็นดังนี้:
+      - Dict[int, str] -> การแมปพอร์ตแบบง่าย -> สถานะ
+      - Dict[int, Dict] -> การแมปพอร์ตแบบละเอียด -> {"status":..., ...}
+    """
+    report = {
+        "target": target,
+        "scan_type": scan_type,
+        "timestamp": datetime.utcnow().isoformat() + "Z",
+        "ports": [],
+    }
+    if resolved_ips is not None:
+        report["resolved_ips"] = resolved_ips
+
+    for port in sorted(ports.keys()):
+        val = ports[port]
+        if isinstance(val, dict):
+            item = {"port": port, "status": val.get("status", "unknown")}
+            # รวมข้อมูลเพื่อนถ้ามี
+            if "peer" in val and val["peer"]:
+                item["peer"] = val["peer"]
+        else:
+            item = {"port": port, "status": val}
+
+        if banners and port in banners and banners[port]:
+            item["banner"] = banners[port]
+        report["ports"].append(item)
+    return report
+
+nmap_like/nmap/resolve.py
+import socket
+from typing import List, Dict
+from urllib.parse import urlparse
+import asyncio
+
+def _extract_hostname(target: str) -> str:
+    if "://" in target:
+        try:
+            parsed = urlparse(target)
+            return parsed.hostname or target
+        except Exception:
+            return target
+    return target
+
+def resolve_host(hostname: str, family: int = socket.AF_UNSPEC) -> List[str]:
+    """
+    การบล็อคการแก้ไขชื่อโฮสต์ -> รายการ IP (A/AAAA)
+    """
+    out = []
+    try:
+        infos = socket.getaddrinfo(hostname, None, family, socket.SOCK_STREAM)
+        for info in infos:
+            addr = info[4][0]
+            if addr not in out:
+                out.append(addr)
+    except Exception:
+        pass
+    return out
+
+async def resolve_host_async(hostname: str, family: int = socket.AF_UNSPEC, loop: asyncio.AbstractEventLoop = None) -> List[str]:
+    if loop is None:
+        loop = asyncio.get_event_loop()
+    return await loop.run_in_executor(None, resolve_host, hostname, family)
+
+def resolve_hosts_sync(hosts: List[str]) -> Dict[str, List[str]]:
+    out = {}
+    for h in hosts:
+        hn = _extract_hostname(h)
+        out[h] = resolve_host(hn)
+    return out
+
+async def resolve_hosts_async(hosts: List[str], concurrency: int = 100) -> Dict[str, List[str]]:
+    sem = asyncio.Semaphore(concurrency)
+    results = {}
+
+    async def _worker(h: str):
+        async with sem:
+            hn = _extract_hostname(h)
+            ips = await resolve_host_async(hn)
+            results[h] = ips
+
+    tasks = [asyncio.create_task(_worker(h)) for h in hosts]
+    await asyncio.gather(*tasks)
+    return results
+
+nmap_like/nmap/scanner.py
+import socket
+import asyncio
+from typing import List, Dict, Tuple, Optional
+
+# ---------- blocking helpers ----------
+def _scan_port_blocking(host: str, port: int, timeout: float = 1.0) -> Tuple[int, str, Optional[str]]:
+    """
+      ตัวช่วยสแกนบล็อกที่รองรับทั้ง IPv4 และ IPv6 โดยการวนซ้ำที่อยู่
+      ส่งคืนจาก getaddrinfo()
+
+      ส่งคืน (พอร์ต, สถานะ, peer_ip_or_None)
+      สถานะใน: "เปิด", "ปิด", "กรองแล้ว", "ข้อผิดพลาด"
+    """
+    try:
+        try:
+            addrinfos = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
+        except Exception:
+            return port, "error", None
+
+        if not addrinfos:
+            return port, "error", None
+
+        saw_closed = False
+        saw_filtered = False
+
+        for family, socktype, proto, canonname, sockaddr in addrinfos:
+            s = None
+            try:
+                s = socket.socket(family, socktype, proto)
+                s.settimeout(timeout)
+                res = s.connect_ex(sockaddr)
+                if res == 0:
+                    try:
+                        peer = s.getpeername()[0]
+                    except Exception:
+                        peer = None
+                    try:
+                        s.close()
+                    except Exception:
+                        pass
+                    return port, "open", peer
+                else:
+                    saw_closed = True
+                    try:
+                        s.close()
+                    except Exception:
+                        pass
+                    continue
+            except socket.timeout:
+                saw_filtered = True
+                if s:
+                    try:
+                        s.close()
+                    except Exception:
+                        pass
+                continue
+            except Exception:
+                if s:
+                    try:
+                        s.close()
+                    except Exception:
+                        pass
+                continue
+
+        if saw_filtered:
+            return port, "filtered", None
+        if saw_closed:
+            return port, "closed", None
+        return port, "error", None
+
+    except Exception:
+        return port, "error", None
+
+
+def tcp_connect_scan(host: str, ports: List[int], timeout: float = 1.0) -> Dict[int, str]:
+    """
+    การสแกนการเชื่อมต่อแบบบล็อคง่ายๆ: ส่งคืนพอร์ตแผนที่->สถานะ (สตริง)
+    """
+    results: Dict[int, str] = {}
+    for port in ports:
+        _, status, _ = _scan_port_blocking(host, port, timeout)
+        results[port] = status
+    return results
+
+
+def tcp_connect_scan_detailed(host: str, ports: List[int], timeout: float = 1.0) -> Dict[int, Dict]:
+    """
+    การสแกนการบล็อคโดยละเอียด: ส่งคืนพอร์ตแผนที่->{"สถานะ":..., "เพียร์": ip หรือไม่มี}
+    """
+    results: Dict[int, Dict] = {}
+    for port in ports:
+        _, status, peer = _scan_port_blocking(host, port, timeout)
+        results[port] = {"status": status, "peer": peer}
+    return results
+
+
+# ---------- async scanner ----------
+async def _scan_port_worker(host: str, port: int, timeout: float, sem: asyncio.Semaphore) -> Tuple[int, Dict]:
+    """
+    wrapper แบบอะซิงโครนัสที่บล็อก _scan_port_blocking ใน executor
+    คืนค่า (พอร์ต, {"status":..., "peer":...})
+    """
+    async with sem:
+        loop = asyncio.get_event_loop()
+        port_num, status, peer = await loop.run_in_executor(None, _scan_port_blocking, host, port, timeout)
+        return port_num, {"status": status, "peer": peer}
+
+
+async def async_tcp_scan(host: str, ports: List[int], timeout: float = 1.0, concurrency: int = 200) -> Dict[int, str]:
+    """
+    สแกนแบบอะซิงค์แต่ส่งคืนพอร์ตแผนที่->สถานะ (สตริง) เพื่อให้ตรงกับ API ที่ง่ายกว่า
+    """
+    sem = asyncio.Semaphore(concurrency)
+    tasks = [asyncio.create_task(_scan_port_worker(host, p, timeout, sem)) for p in ports]
+    results: Dict[int, str] = {}
+    for coro in asyncio.as_completed(tasks):
+        port, info = await coro
+        results[port] = info["status"]
+    return results
+
+
+async def async_tcp_scan_detailed(host: str, ports: List[int], timeout: float = 1.0, concurrency: int = 200) -> Dict[int, Dict]:
+    """
+    การสแกนแบบอะซิงค์โดยละเอียด: ส่งคืนพอร์ตแผนที่->{"สถานะ":..., "เพียร์":...}
+    """
+    sem = asyncio.Semaphore(concurrency)
+    tasks = [asyncio.create_task(_scan_port_worker(host, p, timeout, sem)) for p in ports]
+    results: Dict[int, Dict] = {}
+    for coro in asyncio.as_completed(tasks):
+        port, info = await coro
+        results[port] = info
+    return results
+
+ช่วยปรับปรุง และเพิ่มฟีเจอร์ที่จำเป็น และ ระบบตรวจสอบ IP ว่าเครื่องไหน ทำอะไร เข้าว็บอะไร โดยไม่เกี่ยวข้องกับกฏหมาย ในตรวจสอบระบบในบ้าน
+

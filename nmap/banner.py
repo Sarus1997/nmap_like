@@ -10,9 +10,11 @@ try:
 except Exception:
     _HAS_CRYPTO = False
 
+
 def _recv_all(sock: socket.socket, bufsize: int = 4096, timeout: float = 2.0) -> bytes:
     """
-    อ่านข้อมูลได้สูงสุด 1 ไบต์ต่อครั้ง หลีกเลี่ยงการวนซ้ำยาวๆ เพื่อป้องกันการค้าง
+    อ่านข้อมูลจาก socket หนึ่งครั้ง (สูงสุด bufsize ไบต์) แบบมี timeout
+    เพื่อป้องกันการค้างของโปรแกรมหากปลายทางไม่ตอบสนอง
     """
     try:
         sock.settimeout(timeout)
@@ -20,9 +22,10 @@ def _recv_all(sock: socket.socket, bufsize: int = 4096, timeout: float = 2.0) ->
     except Exception:
         return b""
 
+
 def _parse_cert_der(der_bytes: bytes) -> Dict[str, Any]:
     """
-    หากมีการเข้ารหัส ให้แยกไบต์ DER ไปยังพจนานุกรมของฟิลด์ที่มีประโยชน์
+    หากมีไลบรารี cryptography ให้แยกไบต์ DER ไปยังพจนานุกรมของฟิลด์ที่มีประโยชน์
     มิฉะนั้น ให้ส่งคืนข้อมูลขั้นต่ำ (สตริง PEM)
     """
     out: Dict[str, Any] = {}
@@ -59,6 +62,7 @@ def _parse_cert_der(der_bytes: bytes) -> Dict[str, Any]:
             pass
     return out
 
+
 def banner_grab(host: str, port: int, timeout: float = 2.0) -> str:
     """
       ลองอ่านแบนเนอร์:
@@ -74,7 +78,7 @@ def banner_grab(host: str, port: int, timeout: float = 2.0) -> str:
             raw = socket.create_connection((host, port), timeout=timeout)
             try:
                 context = ssl.create_default_context()
-                # อย่าตรวจสอบเพื่ออนุญาตให้คว้าใบรับรองแม้ว่าจะไม่น่าเชื่อถือก็ตาม
+                # ไม่ตรวจสอบใบรับรอง เพื่อให้ยังคว้าข้อมูลใบรับรองได้แม้ไม่น่าเชื่อถือ
                 context.check_hostname = False
                 context.verify_mode = ssl.CERT_NONE
                 ssock = context.wrap_socket(raw, server_hostname=host)

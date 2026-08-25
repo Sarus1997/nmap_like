@@ -2,6 +2,7 @@ import socket
 import asyncio
 from typing import List, Dict, Tuple, Optional
 
+
 # ---------- blocking helpers ----------
 def _scan_port_blocking(host: str, port: int, timeout: float = 1.0) -> Tuple[int, str, Optional[str]]:
     """
@@ -9,7 +10,7 @@ def _scan_port_blocking(host: str, port: int, timeout: float = 1.0) -> Tuple[int
       ส่งคืนจาก getaddrinfo()
 
       ส่งคืน (พอร์ต, สถานะ, peer_ip_or_None)
-      สถานะใน: "เปิด", "ปิด", "กรองแล้ว", "ข้อผิดพลาด"
+      สถานะใน: "open", "closed", "filtered", "error"
     """
     try:
         try:
@@ -85,7 +86,7 @@ def tcp_connect_scan(host: str, ports: List[int], timeout: float = 1.0) -> Dict[
 
 def tcp_connect_scan_detailed(host: str, ports: List[int], timeout: float = 1.0) -> Dict[int, Dict]:
     """
-    การสแกนการบล็อคโดยละเอียด: ส่งคืนพอร์ตแผนที่->{"สถานะ":..., "เพียร์": ip หรือไม่มี}
+    การสแกนการบล็อคโดยละเอียด: ส่งคืนพอร์ตแผนที่->{"status":..., "peer": ip หรือไม่มี}
     """
     results: Dict[int, Dict] = {}
     for port in ports:
@@ -97,7 +98,7 @@ def tcp_connect_scan_detailed(host: str, ports: List[int], timeout: float = 1.0)
 # ---------- async scanner ----------
 async def _scan_port_worker(host: str, port: int, timeout: float, sem: asyncio.Semaphore) -> Tuple[int, Dict]:
     """
-    wrapper แบบอะซิงโครนัสที่บล็อก _scan_port_blocking ใน executor
+    wrapper แบบอะซิงโครนัสที่รัน _scan_port_blocking ใน executor
     คืนค่า (พอร์ต, {"status":..., "peer":...})
     """
     async with sem:
@@ -121,7 +122,7 @@ async def async_tcp_scan(host: str, ports: List[int], timeout: float = 1.0, conc
 
 async def async_tcp_scan_detailed(host: str, ports: List[int], timeout: float = 1.0, concurrency: int = 200) -> Dict[int, Dict]:
     """
-    การสแกนแบบอะซิงค์โดยละเอียด: ส่งคืนพอร์ตแผนที่->{"สถานะ":..., "เพียร์":...}
+    การสแกนแบบอะซิงค์โดยละเอียด: ส่งคืนพอร์ตแผนที่->{"status":..., "peer":...}
     """
     sem = asyncio.Semaphore(concurrency)
     tasks = [asyncio.create_task(_scan_port_worker(host, p, timeout, sem)) for p in ports]

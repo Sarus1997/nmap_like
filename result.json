@@ -1,0 +1,21 @@
+{
+  "target": "172.13.65.120",
+  "resolved_ip": "172.13.65.120",
+  "all_ips": [
+    "172.13.65.120"
+  ],
+  "geo": {
+    "status": "success",
+    "country": "United States",
+    "countryCode": "US",
+    "regionName": "California",
+    "city": "Bakersfield",
+    "zip": "93314",
+    "lat": 35.386,
+    "lon": -119.1745,
+    "isp": "AT&T Enterprises, LLC",
+    "org": "AT&T Enterprises, LLC",
+    "as": "AS7018 AT&T Enterprises, LLC",
+    "query": "172.13.65.120"
+  }
+}

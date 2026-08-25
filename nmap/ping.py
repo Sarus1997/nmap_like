@@ -1,6 +1,7 @@
 import subprocess
 import sys
 
+
 def ping_host(host: str, count: int = 1, timeout_sec: int = 1) -> bool:
     """
       ping โฮสต์โดยใช้คำสั่ง ping ของระบบ (ข้ามแพลตฟอร์ม)

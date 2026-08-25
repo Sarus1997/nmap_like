@@ -5,6 +5,7 @@ __all__ = [
     "scanner",
     "discover",
     "report",
+    "geoip",
 ]
 
 from . import ping
@@ -13,5 +14,6 @@ from . import banner
 from . import scanner
 from . import discover
 from . import report
+from . import geoip
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
